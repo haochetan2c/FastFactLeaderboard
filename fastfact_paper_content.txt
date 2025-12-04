@@ -1,0 +1,607 @@
+Title: FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs
+
+URL Source: https://arxiv.org/html/2510.12839v1
+
+Published Time: Thu, 16 Oct 2025 00:01:22 GMT
+
+Markdown Content:
+Yingjia Wan 1, Haochen Tan 2, Xiao Zhu 3, Xinyu Zhou 3, Zhiwei Li 3, Qingsong Lv 5, 
+
+Changxuan Sun 6, Jiaqi Zeng 7, Yi Xu 8, Jianqiao Lu 9, Yinhong Liu 10∗, Zhijiang Guo 3,4
+
+1 UCLA, 2 City University of Hong Kong, 3 HKUST (GZ), 4 HKUST, 5 Tsinghua University, 
+
+6 ECNU, 7 NVIDIA, 8 UCL, 9 HKU, 10 University of Cambridge 
+
+alisawan@ucla.edu
+
+yl535@cam.ac.uk, zhijiangguo@hkust-gz.edu.cn
+
+###### Abstract
+
+Evaluating the factuality of long-form generations from Large Language Models (LLMs) remains challenging due to accuracy issues and costly human assessment. Prior efforts attempt this by decomposing text into claims, searching for evidence, and verifying claims, but suffer from critical drawbacks: (1) inefficiency due to complex pipeline components unsuitable for long LLM outputs, and (2) ineffectiveness stemming from inaccurate claim sets and insufficient evidence collection of one-line snippets. To address these limitations, we propose FaStFact, a fast and strong evaluation framework that achieves the highest alignment with human evaluation and efficiency among existing baselines. FaStFact first employs chunk-level claim extraction integrated with confidence-based pre-verification, significantly reducing the cost of web searching and inference calling while ensuring reliability. For searching and verification, it collects document-level evidence from crawled webpages and selectively retrieves it during verification, addressing the evidence insufficiency problem in previous pipelines. Extensive experiments based on an aggregated and manually annotated benchmark demonstrate the reliability of FaStFact in both efficiently and effectively evaluating the factuality of long-form LLM generations. Code and benchmark data is available at [https://github.com/Yingjia-Wan/FastFact](https://github.com/Yingjia-Wan/FastFact).
+
+FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs
+
+Yingjia Wan 1, Haochen Tan 2, Xiao Zhu 3, Xinyu Zhou 3, Zhiwei Li 3, Qingsong Lv 5,Changxuan Sun 6, Jiaqi Zeng 7, Yi Xu 8, Jianqiao Lu 9, Yinhong Liu 10∗, Zhijiang Guo 3,4††thanks: Corresponding authors.1 UCLA, 2 City University of Hong Kong, 3 HKUST (GZ), 4 HKUST, 5 Tsinghua University,6 ECNU, 7 NVIDIA, 8 UCL, 9 HKU, 10 University of Cambridge alisawan@ucla.edu yl535@cam.ac.uk, zhijiangguo@hkust-gz.edu.cn
+
+![Image 1: Refer to caption](https://arxiv.org/html/2510.12839v1/x1.png)
+
+Figure 1: Overview of FaStFact. Step 1: An extractor receives a chunk of a long-form response to exhaustively extract and preverify atomic claims about facts. Step 2: If the preverification confidence C C for an atomic claim falls below a predefined threshold θ\theta, a web search is triggered to retrieve and scrape relevant external evidence for each claim; otherwise, this step is skipped. Step 3: Using the gathered evidence, a verifier assesses the factual accuracy of each claim. A final score is then computed by aggregating the atomic-level factuality assessments, using a F 1​@​K′F_{1}@K^{\prime} metric introduced in [subsection 4.4](https://arxiv.org/html/2510.12839v1#S4.SS4 "4.4 FaStFact Score Metric ‣ 4 FastFact ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs").
+
+1 Introduction
+--------------
+
+Large Language Models (LLMs) have demonstrated remarkable progress on downstream tasks(Liu et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib20); Yang et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib39); OpenAI, [2024](https://arxiv.org/html/2510.12839v1#bib.bib23); DeepMind, [2024](https://arxiv.org/html/2510.12839v1#bib.bib8)). Despite these advancements, a significant challenge remains in their ability to reliably answer in-depth factuality questions. A particular concern is the tendency for LLMs to generate factual errors where claims directly contradict established ground-truth knowledge, a problem especially prevalent in longer texts(Malaviya et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib21); Wang et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib33)). Existing methods for evaluating LLM-generated long-form text, such as FActScore(Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22)) and SAFE(Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36)), typically follow a three-stage pipeline involves: (1) decomposing the generated text into a list of atomic claims; (2) retrieving relevant evidence for each claim, often from sources like Wikipedia or Google Search; and (3) verifying each claim against the retrieved evidence to determine its actuality. While these pipelines offer a structured approach to factuality assessment, they are not without their limitations.
+
+In this paper, we first analyze prior factuality evaluation methods and find that existing pipelines suffer from significant drawbacks in both efficiency and effectiveness, substantially hindering their applicability. From a systematic analysis, inefficiency stems from the sentence-level decomposition and separate decontextualization during claim extraction, which subsequently harms the later verification steps. The high processing time and inference costs significantly limit their practical use, particularly for evaluating the increasingly lengthy outputs of modern LLMs. In terms of ineffectiveness, metrics using hierarchical sentence-level decomposition yield inaccurate or incomplete claim sets. They mistakenly include unverifiable or redundant claims while missing essential information. These fundamental failures primarily result from inherent pipeline design constraints in the extractors, undermining subsequent verification and degrading overall evaluation quality. Furthermore, existing methods often struggle with insufficient evidence retrieval, frequently relying on short, inadequate snippets that prevent conclusive verification even when ample online information exists.
+
+To address the identified limitations of both inefficiency and ineffectiveness, we then propose FaStFact for evaluating the factuality of long-form responses. FaStFact begins with claim extraction and pre-verification, where an LLM extracts atomic claims from the response. To combat the inefficiency of prior complex methods, this step utilizes dynamic chunking for longer context and accelerated processing, and incorporates a confidence-based pre-verification leveraging the LLM’s internal knowledge, accepting definite judgments only if confidence is high, thus reducing the need for external verification on straightforward claims. To sufficiently fact-check the claims that are pre-verified with high uncertainty, FaStFact proceeds to collect document-level evidence via web-scraping. This design directly addresses the issue of insufficient evidence retrieval by fetching entire web page contents from search results to create a comprehensive knowledge base. To reliably assess FaStFact, we further aggregate and manually annotate a benchmark FaStFact-Bench that consists of 400 pairs of long-form QA, and investigate FaStFact’s alignment with human judgment in long-form factuality evaluation, followed by a horizontal experiment comparing existing evaluation tools in parallel. FaStFact shows superiority in processing time, token cost, and absolute variance from ground-truth scores, rendering it a more efficient, effective, and reliable tool for the factuality evaluation of long-form generation.
+
+2 Related Work
+--------------
+
+LLMs exhibit factual errors, particularly in open-ended QA responses, leading to the development of factuality evaluation benchmarks. While early efforts utilized short-form benchmarks like SimpleQA (Wei et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib35)), TruthfulQA (Lin et al., [2022](https://arxiv.org/html/2510.12839v1#bib.bib19)), and HalluQA (Cheng et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib6)) to assess individual factoids based on answer-matching correctness, evaluating the factuality of complex long-form generations presents greater challenges. The prevailing approach for long-form factuality evaluation is the decompose-then-verify framework (Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22); Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36); Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27); Chern et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib7); Wang et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib33); Malaviya et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib21); Wang et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib34)). Systems like FActScore (Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22)) pioneered this framework for biographies using a closed-domain corpus, while SAFE (Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36)), ExpertQA (Malaviya et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib21)), and Factcheck-Bench (Wang et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib33)) extended evidence gathering to open-domain search. VeriScore (Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27)) refined claim extraction and context engineering, and FacTool (Chern et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib7)) broadened evaluation domains to include reasoning, coding, and scientific literature by incorporating diverse evidence sources like Python executors and Google Scholar. Additional related work on factuality benchmarks is in[Appendix B](https://arxiv.org/html/2510.12839v1#A2 "Appendix B Additional Related Work ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs").
+
+3 Analysis of Existing Long-Form Factuality Evaluation Systems
+--------------------------------------------------------------
+
+This section analyzes current factuality evaluation pipelines for long-form content within the decompose-then-verify framework that follows a static agent workflow: (1) Claim Extraction: decompose long-form content into atomic claims; (2) Evidence Retrieval: retrieve evidence pertinent to each claim; (3) Claim Verification: verify the factuality of each claim based on the gathered evidence; and (4) Overall Scoring: combine factuality of each claim into an overall factuality score. We examine their limitations in terms of efficiency, effectiveness, and reliability compared to human judgment.
+
+### 3.1 Inefficient Claim Extraction
+
+Existing factuality evaluation pipelines are inefficient in token cost and processing time, hurting their applicability and scalability to document-level longer generations. Such inefficiency can be mainly attributed to two specific designs within the claim extraction step:
+
+##### Checks and Revisions.
+
+Existing evaluation pipelines(Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22); Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36); Malaviya et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib21); Wang et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib33)) perform checks and revisions after decomposing each sentence in the response, which contributes to significant inefficiency. For instance, SAFE (Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36)) subjects each factual claim to both a revision and a relevance check to ensure the claim is context-independent and pertinent to the question topic. Both steps necessitate sequential inference calls. Furthermore, SAFE’s reliance on chain-of-thought prompting for all LLM-based operations substantially increases both token cost and inference latency. Similarly, Wang et al. ([2024a](https://arxiv.org/html/2510.12839v1#bib.bib33)) includes decontextualization and checkworthiness assessment as post-processing steps following the initial claim decomposition. As the capabilities of mainstream extractor models have advanced tremendously from their predecessors (e.g., InstructGPT in FactSCore), these claim checks and revisions have become a redundant legacy practice that adds inference costs and processing time.
+
+##### Sentence-Level Claim Extraction.
+
+The other major contributor to significant computational overhead is the current default of sentence-level claim extraction, which necessitates massive inference calls. A long-form generation is parsed into single sentences for the claim extractor to extract factual claims from each sentence independently. While this approach offers comprehensive coverage by attending to all parts of responses, its computational cost—in time and tokens—scales linearly with the length of the generated text.
+
+Beyond inefficiency, limiting the extraction scope to each single sentence also causes isolation and insufficient context, causing failures discussed in [subsection 3.2](https://arxiv.org/html/2510.12839v1#S3.SS2 "3.2 Ineffective Claim Extraction ‣ 3 Analysis of Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"). While VeriScore attempts to mitigate this with sliding windows, its extractor still operates per-sentence, retaining the same time complexity and largely restricted context.
+
+### 3.2 Ineffective Claim Extraction
+
+Issues in claim extraction, a critical first step in the hierarchical decompose-then-verify framework, can significantly compromise subsequent evaluation steps and overall assessment quality. Through case studies and statistical analyses, we show that the aforementioned practices in existing evaluation pipelines not only add considerable inference cost and processing time, but also introduce systematic failures, which negatively impact the quality of claim extraction and the overall evaluation. Fully detailed analyses are attached in [Appendix C](https://arxiv.org/html/2510.12839v1#A3 "Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs").
+
+We first take a case inspection of SAFE by manually assessing its extracted claims from a GPT-4 generation on a random question from LongFact(Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36)). This reveals a total of 39 problematic claim extraction cases among all 57 claims decomposed from a GPT-3.5-Turbo generation of 19 sentences long, rendering a striking 68% failure rate. To aid a systematic analysis, we identify three major categories of claim extraction failures in existing factuality evaluations and their subcategories below. Appendix[C.1](https://arxiv.org/html/2510.12839v1#A3.SS1 "C.1 Failure Cases of Claim Extraction in SAFE ‣ Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") provides a case study illustrating examples of each failure category sampled from SAFE.
+
+(A) Unverifiable Claims are statements that fail to describe a single event or state with necessary modifiers (e.g., spatial, temporal, or relative clauses). Existing pipelines like FActScore and SAFE are found to produce unverifiable claims in three types:
+
+1) Subjective: claims about a story, personal experiences, hypotheticals (e.g., “would be” or subjunctive), subjective statements (e.g., opinions), future predictions, suggestions, advice, instructions, etc. (e.g., claim 3 in Appendix[C.1](https://arxiv.org/html/2510.12839v1#A3.SS1 "C.1 Failure Cases of Claim Extraction in SAFE ‣ Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"));
+
+2) Tautology: claims that restate themselves and carry no meaning (e.g., claim 12 in Appendix[C.1](https://arxiv.org/html/2510.12839v1#A3.SS1 "C.1 Failure Cases of Claim Extraction in SAFE ‣ Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"));
+
+3) Ambiguous: claims that contain equivocal information or that are contextually dependent (e.g., not situated within relevant temporal information and location, or no clear referent for entities) (e.g., claim 1,2 in Appendix[C.1](https://arxiv.org/html/2510.12839v1#A3.SS1 "C.1 Failure Cases of Claim Extraction in SAFE ‣ Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs")).
+
+(B) Redundant Claims are repeated statements that cover identical information. Current metrics are vulnerable to extracting redundancy below:
+
+1) Intra-sentence redundancy: semantically overlapping claims extracted from the same sentence during a single inference pass. This occurs due to (a) the restrictive context window (sentence-level extraction) and (b) inadequate deduplication processes in checks and revisions. For example, claims 4 & 5 in Appendix[C.1](https://arxiv.org/html/2510.12839v1#A3.SS1 "C.1 Failure Cases of Claim Extraction in SAFE ‣ Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") describe near-identical statements except minor phrasing nuances.
+
+2) Inter-sentence redundancy: semantically overlapping claims extracted across different sentences in the generation. This is a system weakness in existing pipelines that fundamentally stems from their sentence-level context window, which prevents the extractor from recognizing global generation structure (e.g., claims 8 & 9 restate claims 4 & 5 in Appendix[C.1](https://arxiv.org/html/2510.12839v1#A3.SS1 "C.1 Failure Cases of Claim Extraction in SAFE ‣ Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs")). It occurs prevalently in long-form generation evaluation, such as articles with an overview-body-summary structure, with an escalating frequency as the length increases.
+
+(C) Missing Claims are verifiable statements that should have been extracted, but current efforts failed due to two circumstances:
+
+1) Removed by Relevance Checks: Post-hoc relevance checks and revisions unexpectedly label and remove valid claims as irrelevant, as supported by both our case inspection and Song et al. ([2024](https://arxiv.org/html/2510.12839v1#bib.bib27)) (e.g., claim 13 in LABEL:tab:_claim_extraction_failures).
+
+2) Missed by the Extractor: The extractor occasionally fail to extract informative parts from its input. This can be attributed to two causes: (a) system disadvantage of the evaluation framework design: sentence-level claim decomposition makes it impossible to identify inter-sentence claims (e.g., claim 14 in LABEL:tab:_claim_extraction_failures); (b) the extractor model weakness in instruction following, affected by the content and length of its prompt input.
+
+Another preliminary analysis is conducted on a more recent pipeline VeriScore (Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27)). We utilize an LLM-as-judge to collect the failure type distributions of extracted claims, adapting from Hu et al. ([2024a](https://arxiv.org/html/2510.12839v1#bib.bib13))’s analysis method. The detailed analyses of VeriScore distributions of claim extraction failures are provided in Appendix[C.2](https://arxiv.org/html/2510.12839v1#A3.SS2 "C.2 Distribution Analysis of Failure Types in VeriScore ‣ Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs").
+
+Through systematic analysis and case inspection, we find that a major proportion of claim extraction failures stems from structural weaknesses in widely used evaluation pipelines. For instance, restricting the extractor’s context window to a single sentence prevents it from capturing inter-sentence claims that require integrating information across multiple sentences or paragraphs in long-form text. Moreover, the checks and revisions introduced during extraction often induce over-decomposition, producing redundant or unverifiable outputs such as tautologies and ambiguous claims..
+
+### 3.3 Unreliable Evidence-Based Verification
+
+Each extracted claim needs to be verified for its factual correctness against external world knowledge by retrieving evidence from either a closed-domain knowledge source or Google Search. The retrieved evidence will be appended as context for the verifier to classify the final factuality label per claim.
+
+Current search-augmented evaluations empowered by Google Search provide only limited evidence for the verifier (Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36); Wang et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib33); Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27); Bayat et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib3)). A common practice is to use the short snippet (a short description about the link content in 20–40 tokens) returned with each search result via the Serper API 1 1 1 https://serper.dev/ as the sole evidence, rather than the richer content on the linked webpages. These truncated, incomplete sentences offer little meaningful context for fact-checking, often forcing verifiers into inconclusive decisions even when sufficient information exists online. [Appendix D](https://arxiv.org/html/2510.12839v1#A4 "Appendix D Evidence Search: Case Studies of VeriScore vs. FaStFact ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") illustrates such a failure case from VeriScore (Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27)).
+
+4 FastFact
+----------
+
+Task/Meta Statistic Overall ExpertQA FactcheckBench FActScore_bio HelloBench LongFact
+Claim Extraction# removed 1.233 1.173 0.872 0.605 2.100 1.382
+# added 2.171 1.346 1.064 1.145 3.900 3.395
+# revised 0.928 1.679 0.167 0.605 0.875 1.289
+# unchanged 14.829 14.284 9.769 8.658 19.150 22.224
+Claim Verification agreement rate (exact)85.3%94.7%77.8%68.7%95.3%88.8%
+agreement rate (scoring)92.9%95.6%91.8%87.5%96.0%93.4%
+Absolute Variance|△K′||\bigtriangleup K^{\prime}|3.350 2.506 1.949 1.882 5.688 4.697
+|△F 1​@​K′||\bigtriangleup F_{1}@K^{\prime}|0.012 0.043 0.026 0.156 0.114 0.025
+|△#supported||\bigtriangleup\text{\#supported}|3.675 2.457 2.282 2.645 5.475 5.539
+|△#unsupported||\bigtriangleup\text{\#unsupported}|1.412 0.543 1.295 2.329 0.825 2.158
+|△#irrelevant||\bigtriangleup\text{\#irrelevant}|0.041 0.025 0.051 0.013 0.062 0.053
+F 1​@​K F_{1}@K Performance:F 1​@​K′\rm F_{1}@K^{\prime} Human 0.792 0.901 0.802 0.522 0.889 0.833
+F 1​@​K\rm F_{1}@K’ Model 0.780 0.858 0.776 0.677 0.774 0.808
+
+Table 1: Human-FaStFact alignment. During task 2, the agreement rate is calculated in two ways: exact label matching among [“supported”, “not enough confidence”, “conflicting evidence”, “refuted”, “irrelevant”]; label matching in terms of [“supported”, “non-supported”, “irrelevant”], which affects the final scoring.
+
+To address the limitations of existing pipelines, we propose FaStFact, a factuality evaluation framework of novel pipeline and metric design for efficient assessment of long-form generation.
+
+### 4.1 Claim Extraction & Pre-Verification
+
+##### Chunk Window with Configurable Stride:
+
+To ease the significant time and token overhead during the claim extraction step, when preparing the long-form QA as input for the LLM extractor, we replace the sentence-level sliding window with a flexibly configurable chunk window. The chunk stride w w (i.e., number of sentences within a chunk) is configurable between a minimum of 1 (working equivalently as a sentence-level sliding window), and a maximum of the entire response length. This brings several benefits: firstly, it scales the efficiency of the claim extraction process by reducing the number of inference calls for decomposition; secondly, a longer context window empowers the extractor to be more immune to extracting (both inter-sentence and intra-sentence) redundant claims and unverifiable claims, as supported by later experiments. Moreover, the configurable hyperparameter of chunk stride enables us to tune the granularity of the entire factuality evaluation. This helps to customize a user’s need when employing the FaStFact tool, to achieve a balance in the tradeoff between claim quality, efficiency, and ultimately the accuracy of the factuality score in effectively aligning with human judgment.
+
+##### Verifiable Claim Extraction:
+
+Instead of post-hoc claim checks and revisions, we task the LLM extractor to handle these together in extraction in one inference, by following Song et al. ([2024](https://arxiv.org/html/2510.12839v1#bib.bib27))’s guideline of extracting verifiable atomic claims. Through explicit instructions and few-shot demonstrations, the extractor can generate verifiable atomic claims based on the chunked response and its corresponding question for reference. The prompt template is provided in[Appendix J](https://arxiv.org/html/2510.12839v1#A10 "Appendix J FaStFact Fewshot Prompt for Claim Extraction & Pre-Verification ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs").
+
+##### Confidence-Based Pre-Verification:
+
+To further address the inefficiency limitations, we exploit LLMs’ internal knowledge to verify simple claims where external evidence is not necessary. Based on the decompose-then-verify framework, a valid atomic claim can be categorized as a description about a specific event, an attribute about a specific entity, or a constant truth or principle (Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22); Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27)). An intuitive observation is that, among a set of claims, the verification difficulty varies from one another, with some requiring more concrete evidence and in-depth exploration than others. Similarly, for LLMs as a verifier, some widely known facts are easier to verify if there are abundant similar statements or relevant information in their training data, as empirically supported in investigations of reference-free fact-checking (Kadavath et al., [2022](https://arxiv.org/html/2510.12839v1#bib.bib16); Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22)).
+
+Leveraging this observation, FaStFact adds pre-verificatoin, where it tasks the extractor model to classify its confidence in determining the relevance and factual correctness of each claim right after extraction during one-time inference, by choosing a label from [“Irrelevant”, “Supported”, “Non-supported”, “Likely Supported”, “Likely Non-supported”, “Unsure”] via reference-free classification. We deliberately expanded the labels from the verification labels [“Irrelevant”, “Supported”, “Non-supported”] from existing works (Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22); Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36)), to let the extractor verbally showcase uncertainty or indecisiveness, hence naturally filtering out claims necessitating further evidence-based verification. Otherwise, we yield the freedom to the extractor to act as a judge in verifying simple factual claims against its parametric knowledge, which spares subsequent steps and significantly boosts efficiency.
+
+To curb overconfidence in pre-verification (e.g., the extractor assertively labeling all claims as true without discrimination), we incorporate confidence checking as a monitoring mechanism, inspired by studies in predictive uncertainty (Xiao and Wang, [2021](https://arxiv.org/html/2510.12839v1#bib.bib37)) and generative verifiers using logprobs in next-token prediction (Zhang et al., [2025](https://arxiv.org/html/2510.12839v1#bib.bib41)). A pre-verification label is accepted as valid for skipping the subsequent evidence searching and verifying steps only if both the following conditions are met:
+
+1. The pre-verification label is definite (i.e., “Supported”, “Non-supported”, or “Irrelevant”).
+
+2. The label token’s predictive confidence C C, defined as the normalized log probabilities of the label token, is higher than a calibrated threshold value 2 2 2 FaStFact’s robustness to confidence threshold calibration is discussed in [7.2](https://arxiv.org/html/2510.12839v1#S7.SS2 "7.2 Ablations ‣ 7 Experiments ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") Ablations.. Formally, given a claim x x and its label y∈{Supported,Non-supported,Irrelevant}y\in\{\text{Supported},\text{Non-supported},\text{Irrelevant}\}:
+
+C=exp⁡(target_logprob)=P θ​(y∣x),\displaystyle C=\exp(\text{target\_logprob})=P_{\theta}(y\mid x),(1)
+
+where: target_logprob=log⁡P θ​(y∣x)\text{target\_logprob}=\log P_{\theta}(y\mid x) is the log probability of the label token y y, as directly returned by the extractor model. P θ​(y∣x)P_{\theta}(y\mid x) is softmax over model logits. θ\theta denotes the model parameters.
+
+A higher value of C C indicates greater confidence in the model’s pre-verification decision. Configuring confidence checking allows greater control and flexibility in factuality evaluation, enabling a balance between efficiency and custom budget in response and search tokens.
+
+### 4.2 Document-Level Evidence Search
+
+For extracted claims that fail the pre-verification confidence check, we use them as queries to search the open web for relevant evidence to support or refute the claim. Instead of collecting short SERPER snippets regarding the query (consisting of a title, URL link, and a description snippet) in previous pipelines, we access each searched URL link and fetch the entire web page content 3 3 3 We use the Jina Reader API: https://jina.ai/reader/. Therefore, each scraped content is a complete document listing coherent information regarding the webpage title. The average length of the scraped webpage document is 7054.29 words per piece, in contrast with the previous short snippet of 23.75 words that is frequently cut off as incomplete. This provides a much longer and grounded context serving as an informative knowledge base, which can later assist claim verification significantly. Specifically, as shown in the case comparison in Appendix[3.3](https://arxiv.org/html/2510.12839v1#S3.SS3 "3.3 Unreliable Evidence-Based Verification ‣ 3 Analysis of Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"), it addresses two limitations in previous evaluation pipelines: (1) proportion of ‘inconclusive’ or ‘not enough evidence’ labels from the verifier due to insufficient reference; (2) the overall verification reliability of the verifier model affected by the poor quality of searched snippets as evidence reference. The number of searched results is a configurable hyperparameter. Scraped web content is aggregated into a document-level knowledge base simulating a world knowledge source like Wikipedia corpora in FActScore(Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22)), but expanding to time-sensitive and dynamic open-domains.
+
+### 4.3 Retrieval-Augmented Verification
+
+During the claim verification stage, the verifier is provided with the searched evidence as a reference context in judging whether the target claim can be supported or refuted by the evidence. To avoid over-long input context and make the most efficient and effective use of the document-level knowledge base, we retrieve multiple chunks that are most relevant to the original claim using a BM2.5 retriever, and append them as evidence for the verifier. A context window or chunk is implemented to allow sentence integrity and more relevant information for the verifier to process. Hyperparameters include the overlapping length of each chunk, chunk length, number of searched webpage sources, and number of evidence pieces provided for the verifier. [Appendix D](https://arxiv.org/html/2510.12839v1#A4 "Appendix D Evidence Search: Case Studies of VeriScore vs. FaStFact ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") displays a success case of our evidence-based verification, juxtaposed with VeriScore’s deficiency on the same claim.
+
+For evidence-based verification labels, we adapt terminologies from established fact-checking works Schlichtkrull et al. ([2023](https://arxiv.org/html/2510.12839v1#bib.bib26)); Xie et al. ([2025](https://arxiv.org/html/2510.12839v1#bib.bib38)), asking the verifier to choose from [“supported”, “refuted”, “conflicting evidence”, “not enough evidence”, “unverifiable”]. The multi-class labeling setting bears two advantages: (1) transparency and robustness: VeriScore uses “inconclusive” to encompass both cases of “conflicting evidence” and “not enough evidence”, making it difficult to track verifier’s rationale; (2) backtracking: “unverifiable” label offers a backtracking loop in assessing the previous extraction step. If an ambiguous or subjective claim accidentally gets passed through by the extractor, the verifier will flag it and drop it from the final claim list during score calculation. The two distinguished labels (“conflicting evidence”, “not enough evidence”) are counted towards the “non-supported” for the final FaStFact score calculation, hence compatible with existing metric settings. The prompt template for evidence-based claim verification is in[Appendix K](https://arxiv.org/html/2510.12839v1#A11 "Appendix K FaStFact Fewshot Prompt for Claim Verification ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs").
+
+### 4.4 FaStFact Score Metric
+
+#### 4.4.1 Background
+
+Early efforts, such as FActScore (Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22)), utilize a simple precision metric that measures the factual accuracy of a response (i.e., the percentage of factually correct claims among all extracted claims). Given a response y y, let S​(y)S(y) and N​(y)N(y) respectively be the number of supported and non-supported facts. The factuality score for a long-form generation is:
+
+P​(y)=S​(y)S​(y)+N​(y)\displaystyle P(y)=\frac{S(y)}{S(y)+N(y)}(2)
+
+SAFE(Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36)) extends the metric scope to cover both factual precision P​(y)P(y) and recall R K​(y)R_{K}(y) (i.e., how many factually correct claims are covered in the response compared to those that should be covered), formally denoted as:
+
+F 1​@​K\displaystyle F_{1}@K=2​P​(y)​R K​(y)P​(y)+R K​(y),\displaystyle=\frac{2P(y)R_{K}(y)}{P(y)+R_{K}(y)},(3)
+
+Here, a predefined K is manually set to simulate the “ideal” number of supported facts from a QA response that counts as useful information for the question raiser, thus achieving full factual recall. Hence:
+
+R K​(y)\displaystyle R_{K}(y)=min⁡(S​(y)K,1)\displaystyle=\min\left(\frac{S(y)}{K},1\right)(4)
+
+SAFE’s F 1​@​K F_{1}@K highlights an important aspect of factuality evaluation on the need to consider how the number of extracted claims can affect the effectiveness of the final score, making it a widely popular score metric (Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27); Jacovi et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib15)). However, below we analyze the weaknesses of SAFE’s F 1​@​K F_{1}@K by defying two of its disputable assumptions about long-form factuality evaluation:
+
+##### Verbosity Blindspot:
+
+Based on the definition of R K​(y)R_{K}(y), SAFE’s F 1​@​K F_{1}@K metric penalizes only uninformative generations (i.e., S​(y)K<1\tfrac{S(y)}{K}<1), but disregards overly long or verbose generations. In an extreme case where S​(y)≫K S(y)\gg K, a model may continue producing factually trivial yet unhelpful content without its score being degraded. This limitation is particularly concerning given the prevalence of redundant claims in SAFE. While Wei et al. ([2024b](https://arxiv.org/html/2510.12839v1#bib.bib36)) defends their design by arguing that LLMs do not repeat facts in their generations, this assumption has been empirically challenged by Song et al. ([2024](https://arxiv.org/html/2510.12839v1#bib.bib27)) and further contradicted by our analyses in [subsection 3.2](https://arxiv.org/html/2510.12839v1#S3.SS2 "3.2 Ineffective Claim Extraction ‣ 3 Analysis of Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"), which reveal that redundant claims constitute the largest share of factual claim failures.
+
+##### Arbitrary K-Value Determination:
+
+The critical parameter K suffers from circular dependency, as it is derived from auto-generated claims produced by the evaluation pipeline rather than ground truth annotations. Common practices of setting K as the median/maximum of sampled model outputs make the metric contingent upon the systems being evaluated and the sampled long-form QA (Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36); Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27)). This methodological compromise introduces systematic bias, where benchmark performance becomes sensitive to the quality distribution of the evaluated models rather than reflecting objective factuality standards.
+
+#### 4.4.2 Metric Score Design
+
+Based on the analysis above, we propose the following F 1​@​K F_{1}@K for FaStFact:
+
+##### Groundtruth K’
+
+Rather than setting a uniform domain-level K averaged from any model’s generations for all evaluations, we provide annotation in the proposed benchmark to have the response-level K’ regarding the total number of valid claims extracted from the specific long-form generation.
+
+##### Symmetrical Penalty on Digressions from Groundtruth K’
+
+We revise the factual recall formula from SAFE to impose symmetric penalties for both insufficient and excessive claim coverage:
+
+R K′​(y)=2 1+e γ​|S​(y)−K′|R_{K^{\prime}}(y)=\frac{2}{1+e^{\gamma\left|S(y)-K^{\prime}\right|}}(5)
+
+F 1​@​K′\displaystyle F_{1}@K^{\prime}=2​P​(y)​R K′​(y)P​(y)+R K′​(y),\displaystyle=\frac{2P(y)R_{K^{\prime}}(y)}{P(y)+R_{K^{\prime}}(y)},(6)
+
+where γ\gamma is a scaling hyperparameter chosen to maintain a similar magnitude as Wei et al. ([2024b](https://arxiv.org/html/2510.12839v1#bib.bib36)). [Equation 5](https://arxiv.org/html/2510.12839v1#S4.E5 "5 ‣ Symmetrical Penalty on Digressions from Groundtruth K’ ‣ 4.4.2 Metric Score Design ‣ 4.4 FaStFact Score Metric ‣ 4 FastFact ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") creates equal penalties on the number of verifiable claims K​(y)K(y) extracted from a specific long-form generation if either exceeding or falling short of the ground-truth K′​(y)K^{\prime}(y). This design avoids the verbosity blindspot, which we emphasize based on the analyzed high distribution of claim redundancy in long-form factuality evaluation.
+
+Prompt Source Domain Task Type Prompt(Words)Prompt(Sents)Resp(Words)Resp(Sents)Samples
+FActScore-Bio (Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22))Biography“Tell me the bio of …"7.1 1.05 222.8 11.2 80
+Factcheck-Bench (Wang et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib33))General Fact-seeking general QA 13.0 1.20 281.5 17.9 80
+ExpertQA (Malaviya et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib21))Domain Expertise Domain-specific situational QA 101.6 7.55 512.6 37.0 80
+LongFact (Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36))General Concept explanation; object description 47.0 2.45 586.6 36.0 80
+HelloBench (Que et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib25))General Open-ended QA; advice; essay writing 115.1 11.00 721.8 51.6 80
+FaStFact-Bench(Aggregated)(Aggregated)56.8 4.65 465.1 30.8 400
+
+Table 2: Break-down of FaStFact benchmark structure and statistics. Response lengths (words/sentences) are averaged over DeepSeek-R1, DeepSeek-V3, GPT-4o and Qwen-2.5-Instruct.
+
+5 Efficiency Analysis
+---------------------
+
+To systematically compare the efficiency of FaStFact with existing evaluation baselines, we offer a complexity analysis by summarizing the workflow of each pipeline.
+
+### 5.1 Key Parameters
+
+*   𝐍\mathbf{N}:Number of input sentences in the generated text to be evaluated. 
+*   𝐌\mathbf{M}:Number of atomic claims extracted from the N N sentences. 
+*   𝐤\mathbf{k}:Custom number of search queries for evidence retrieval for each claim (k≥1 k\geq 1). 
+*   𝐩\mathbf{p}:Fraction of pre-verified claims that did not pass the confidence threshold θ\theta, triggering subsequent evidence retrieval and verification (0≤p≤1 0\leq p\leq 1). 
+*   𝐰\mathbf{w}:Custom chunk stride in FaStFact (the number of sentences provided to the LLM extractor per inference for claim extraction, 1≤w≤N 1\leq w\leq N). 
+
+### 5.2 Inference Cost and Time Complexity
+
+The total cost and processing time of an evaluation pipeline is dominated by two operations: LLM Inference Calls and Evidence Search, which both introduce latency and potential financial cost. [Table 3](https://arxiv.org/html/2510.12839v1#S5.T3 "Table 3 ‣ 5.2 Inference Cost and Time Complexity ‣ 5 Efficiency Analysis ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") breaks down the minimum number of LLM inference calls and search operations required for each pipeline phase. [Appendix E](https://arxiv.org/html/2510.12839v1#A5 "Appendix E Efficiency Analysis of Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") provides a detailed walkthrough regarding each table item for analyzing the efficiency of all baselines.
+
+In our work, FaStFact reduces complexity by compressing extraction to O​(N/w)O(N/w) via chunk-level processing and introducing confidence-based pre-verification that prunes the claim set to p​M pM. As a result, both search and verification costs scale with only O​(p​k​M+p​M)O(pkM+pM), yielding an overall complexity of O​(N/w+p​M)O(N/w+pM) for LLM inferences. This reduction makes FaStFact substantially more efficient in both latency and token cost, scaling sublinearly unlike prior pipelines..
+
+Metrics Extractor Calls Search Queries Verifier Calls Total LLM Calls
+FactScore N N 0 M M N+M N+M
+VeriScore N N k​M kM M M N+M N+M
+SAFE N+2​M​(+k​M)N+2M(+kM)k​M kM M M N+(3+k)​M N+(3+k)M
+FaStFact N/w N/w p​k​M pkM p​M pM N/w+p​M N/w+pM
+
+Table 3: Breakdown of LLM Inference Calls and Search Queries by Pipeline Phase for different metrics.
+
+6 FaStFact-Bench
+----------------
+
+Following discussions in [section 3](https://arxiv.org/html/2510.12839v1#S3 "3 Analysis of Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"), despite numerous benchmarks targeting the evaluation of LLM long-form factuality, existing evaluations are scattered in their reported score metrics, benchmark choices, and task domains, lacking a holistic parallel baseline comparison. Many existing factuality benchmarks also lack ground-truth data for the sub-processes, such as claim extraction and verification (Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36); Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27)), making it impossible to compare the reliability of factuality evaluation scores among pipelines. Therefore, we propose FaStFact-Bench aggregated over five representative benchmarks on LLM factuality in long-form generation and manually annotated them on both claim extraction and verification, enabling a comprehensive and robust evaluation across existing evaluation pipelines including FaStFact. [Table 1](https://arxiv.org/html/2510.12839v1#S4.T1 "Table 1 ‣ 4 FastFact ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") shows the fine-grained human-alignment statistics of FaStFact on the aggregated FaStFact-Bench throughout claim extraction and verification, showing high accuracy of the current evaluation metric; [Table 2](https://arxiv.org/html/2510.12839v1#S4.T2 "Table 2 ‣ Symmetrical Penalty on Digressions from Groundtruth K’ ‣ 4.4.2 Metric Score Design ‣ 4.4 FaStFact Score Metric ‣ 4 FastFact ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") lists the components of FaStFact-Bench with varying domains, tasks, and lengths from sampled models. The construction and human annotation details are provided in[Appendix F](https://arxiv.org/html/2510.12839v1#A6 "Appendix F Benchmark Construction ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs").
+
+7 Experiments
+-------------
+
+![Image 2: Refer to caption](https://arxiv.org/html/2510.12839v1/figures/chunk_stride_ablations.png)
+
+Figure 2: Ablations of altering chunk stride from 1 (= sentence-level sliding window) to MAX (= the entire response length). The left panel shows the changes in claim extraction effectiveness, i.e., the discrepancy between FaStFact’s number of extracted claims (drawn in solid lines) against ground-truth values (drawn in horizontal dotted lines of matching colors); the right panel shows the changes in efficiency i.e., token cost.
+
+### 7.1 Main Results: FaStFact vs. Baselines
+
+Eval Pipelines FaStFact ExpertQA FacTool VeriScore SAFE
+Absolute K variance |△K′||\bigtriangleup K^{\prime}|3.35 21.26 9.09 7.32 14.28
+Absolute F1@K variance |△F1@K′||\bigtriangleup\text{F1@K}^{\prime}|0.012 0.127 0.195 0.107 0.168
+F1@K’ (Ground-truth F1@K=0.792)0.780 0.919 0.987 0.899 0.960
+Token Cost 5615 7893 4480 22848 49622
+
+Table 4: Baseline comparison on FaStFact-Bench 25% vs. human judgment. ExpertQA is directly imported from FactScore, except augmented with Google Search instead of the Wikipedia database. For FacTool, we implement it in the knowledge-based QA setting to be compatible with the questions in FaStFact-Bench.
+
+Previous evaluation pipelines often focus on their own development and assessment, lacking a horizontal comparison between baselines. By utilizing the ground-truth annotations from FaStFact-Bench, we run FaStFact and several baselines in parallel using the same underlying LLMs as the extractor and verifier to compare their (1) evaluation reliability, proxied by the alignment with human judgment in terms of absolute K and F1@K variance per response, and (2) practical efficiency proxied by total token cost per sample. From [Table 4](https://arxiv.org/html/2510.12839v1#S7.T4 "Table 4 ‣ 7.1 Main Results: FaStFact vs. Baselines ‣ 7 Experiments ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"), FaStFact shows significant strength over other baselines, assessed from the perspectives of effectiveness and efficiency, reporting the closest distance to ground-truth F1@K’ score and the ground-truth number of extracted claims.
+
+### 7.2 Ablations
+
+We analyzed the impact of altering chunk stride (or context window) w w on the extracted claims and the token cost. As observed from[Figure 2](https://arxiv.org/html/2510.12839v1#S7.F2 "Figure 2 ‣ 7 Experiments ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"), FaStFact is decently robust to shorter context windows in terms of efficiency and human-machine alignment.
+
+A counterintuitive finding from[Figure 2](https://arxiv.org/html/2510.12839v1#S7.F2 "Figure 2 ‣ 7 Experiments ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") is that as we expand the stride to raise efficiency, the claim extraction performance does not deteriorate. Rather, the value of strides w w aligned most closely with the ground-truth number of claims ranges from 28 to MAX. This further underscores the over-decomposition issues in previous sentence-level extraction-based evaluations and showcases the effectiveness of using longer chunks as extractor context apart from efficiency.
+
+### 7.3 LLM Factuality Leaderboard Using FaStFact
+
+After verifying the effectiveness and efficiency of the current evaluation pipeline, we run FaStFact over a series of state-of-the-art LLMs to investigate how they perform in long-form generation tasks in terms of factual correctness ([Figure 3](https://arxiv.org/html/2510.12839v1#S7.F3 "Figure 3 ‣ 7.3 LLM Factuality Leaderboard Using FaStFact ‣ 7 Experiments ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs")). Among the LLMs being evaluated, GPT-4o tops the FaStFact-Bench evaluation, demonstrating consistently strong performance across the five sub-benchmarks in different domains and task types. The comprehensive statistical results of all models are listed in [Appendix H](https://arxiv.org/html/2510.12839v1#A8 "Appendix H FaStFact Evaluation Statistics on State-of-the-Art LLMs ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"), with efficiency, sub-processes statistics, and final F1@K’ scores specified.
+
+![Image 3: Refer to caption](https://arxiv.org/html/2510.12839v1/x2.png)
+
+Figure 3: Model performance leaderboard on FaStFact-Bench, ranked by average F1@K’ across five sub-benchmarks. The dotted line illustrates the average number of claims decomposed by FaStFact of each model generation.
+
+The evaluation leaderboard yields interesting findings, such as meaningful intra-family gaps: Gemini-flash-thinking surpasses Gemini-flash, and Qwen2.5-7B-Instruct even outperforms the much larger Qwen2.5-72B. These results highlight that response factuality is not strictly correlated with model scale, but also reflects model alignment and design choices.
+
+8 Conclusion
+------------
+
+This paper discusses the challenges in long-form factuality evaluation, and introduces FaStFact, a novel pipeline for a more robust and scalable solution. It tackles issues including complex claim decontextualization, inauthentic claim sets, and insufficient evidence retrieval. FaStFact incorporates several key features: efficient and flexible chunk-based claim extraction, confidence-based pre-verification, and comprehensive document-level evidence retrieval. Future studies could benefit from using FaStFact for fast factuality evaluation of long-form generations in SOTA models.
+
+Limitations
+-----------
+
+Despite its advancements in efficiency and effectiveness, FaStFact has scope limitations. Firstly, the effectiveness of collecting document-level evidence via web-scraping relies heavily on the quality and accessibility of information on the web. If relevant information is scarce, paywalled, or buried deep within less reputable sources, the system’s ability to retrieve comprehensive and accurate evidence will be hampered, directly impacting the veracity of the verification process. Furthermore, the empirical results presented, while extensive, are inherently limited by the datasets and types of long-form LLM generations used in the experiments. The performance of FaStFact might vary across different domains or languages that are not covered in the evaluation, especially concerning technical jargon or highly specialized knowledge.
+
+References
+----------
+
+*   Atanasova et al. (2022) Pepa Atanasova, Jakob Grue Simonsen, Christina Lioma, and Isabelle Augenstein. 2022. [Fact checking with insufficient evidence](https://doi.org/10.1162/TACL_A_00486). _Trans. Assoc. Comput. Linguistics_, 10:746–763. 
+*   Bang et al. (2025) Yejin Bang, Ziwei Ji, Alan Schelten, Anthony Hartshorn, Tara Fowler, Cheng Zhang, Nicola Cancedda, and Pascale Fung. 2025. Hallulens: Llm hallucination benchmark. _arXiv preprint arXiv:2504.17550_. 
+*   Bayat et al. (2024) Farima Fatahi Bayat, Lechen Zhang, Sheza Munir, and Lu Wang. 2024. [Factbench: A dynamic benchmark for in-the-wild language model factuality evaluation](https://doi.org/10.48550/ARXIV.2410.22257). _CoRR_, abs/2410.22257. 
+*   Cao et al. (2025) Rui Cao, Zifeng Ding, Zhijiang Guo, Michael Sejr Schlichtkrull, and Andreas Vlachos. 2025. [Averimatec: A dataset for automatic verification of image-text claims with evidence from the web](https://doi.org/10.48550/ARXIV.2505.17978). _CoRR_, abs/2505.17978. 
+*   Chen et al. (2023) Shiqi Chen, Yiran Zhao, Jinghan Zhang, I-Chun Chern, Siyang Gao, Pengfei Liu, and Junxian He. 2023. [FELM: benchmarking factuality evaluation of large language models](http://papers.nips.cc/paper_files/paper/2023/hash/8b8a7960d343e023a6a0afe37eee6022-Abstract-Datasets_and_Benchmarks.html). In _Advances in Neural Information Processing Systems 36: Annual Conference on Neural Information Processing Systems 2023, NeurIPS 2023, New Orleans, LA, USA, December 10 - 16, 2023_. 
+*   Cheng et al. (2023) Qinyuan Cheng, Tianxiang Sun, Wenwei Zhang, Siyin Wang, Xiangyang Liu, Mozhi Zhang, Junliang He, Mianqiu Huang, Zhangyue Yin, Kai Chen, and Xipeng Qiu. 2023. [Evaluating hallucinations in chinese large language models](https://doi.org/10.48550/ARXIV.2310.03368). _CoRR_, abs/2310.03368. 
+*   Chern et al. (2023) I-Chun Chern, Steffi Chern, Shiqi Chen, Weizhe Yuan, Kehua Feng, Chunting Zhou, Junxian He, Graham Neubig, and Pengfei Liu. 2023. [Factool: Factuality detection in generative ai – a tool augmented framework for multi-task and multi-domain scenarios](https://arxiv.org/abs/2307.13528). _Preprint_, arXiv:2307.13528. 
+*   DeepMind (2024) Google DeepMind. 2024. [Gemini 2.0 Pro](https://deepmind.google/technologies/gemini/pro/). 
+*   Dhuliawala et al. (2024) Shehzaad Dhuliawala, Mojtaba Komeili, Jing Xu, Roberta Raileanu, Xian Li, Asli Celikyilmaz, and Jason Weston. 2024. [Chain-of-verification reduces hallucination in large language models](https://doi.org/10.18653/V1/2024.FINDINGS-ACL.212). In _Findings of the Association for Computational Linguistics, ACL 2024, Bangkok, Thailand and virtual meeting, August 11-16, 2024_, pages 3563–3578. Association for Computational Linguistics. 
+*   ES et al. (2024) Shahul ES, Jithin James, Luis Espinosa Anke, and Steven Schockaert. 2024. [Ragas: Automated evaluation of retrieval augmented generation](https://aclanthology.org/2024.eacl-demo.16). In _Proceedings of the 18th Conference of the European Chapter of the Association for Computational Linguistics, EACL 2024 - System Demonstrations, St. Julians, Malta, March 17-22, 2024_, pages 150–158. Association for Computational Linguistics. 
+*   Fabbri et al. (2022) Alexander Fabbri, Chien-Sheng Wu, Wenhao Liu, and Caiming Xiong. 2022. [QAFactEval: Improved QA-based factual consistency evaluation for summarization](https://doi.org/10.18653/v1/2022.naacl-main.187). In _Proceedings of the 2022 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies_, pages 2587–2601, Seattle, United States. Association for Computational Linguistics. 
+*   Guan et al. (2024) Jian Guan, Jesse Dodge, David Wadden, Minlie Huang, and Hao Peng. 2024. [Language models hallucinate, but may excel at fact verification](https://doi.org/10.18653/V1/2024.NAACL-LONG.62). In _Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers), NAACL 2024, Mexico City, Mexico, June 16-21, 2024_, pages 1090–1111. Association for Computational Linguistics. 
+*   Hu et al. (2024a) Qisheng Hu, Quanyu Long, and Wenya Wang. 2024a. [Decomposition dilemmas: Does claim decomposition boost or burden fact-checking performance?](https://doi.org/10.48550/ARXIV.2411.02400)_CoRR_, abs/2411.02400. 
+*   Hu et al. (2024b) Xuming Hu, Junzhe Chen, Xiaochuan Li, Yufei Guo, Lijie Wen, Philip S. Yu, and Zhijiang Guo. 2024b. [Towards understanding factual knowledge of large language models](https://openreview.net/forum?id=9OevMUdods). In _The Twelfth International Conference on Learning Representations, ICLR 2024, Vienna, Austria, May 7-11, 2024_. OpenReview.net. 
+*   Jacovi et al. (2024) Alon Jacovi, Andrew Wang, Chris Alberti, Connie Tao, Jon Lipovetz, Kate Olszewska, Lukas Haas, Michelle Liu, Nate Keating, Adam Bloniarz, Carl Saroufim, Corey Fry, Dror Marcus, Doron Kukliansky, Gaurav Singh Tomar, James Swirhun, Jinwei Xing, Lily Wang, Madhu Gurumurthy, Michael Aaron, Moran Ambar, Rachana Fellinger, Rui Wang, Zizhao Zhang, Sasha Goldshtein, and Dipanjan Das. 2024. [The facts grounding leaderboard: Benchmarking llms’ ability to ground responses to long-form input](https://storage.googleapis.com/deepmind-media/FACTS/FACTS_grounding_paper.pdf). Technical report, Google DeepMind. Accessed: 2024-12-17. 
+*   Kadavath et al. (2022) Saurav Kadavath, Tom Conerly, Amanda Askell, Tom Henighan, Dawn Drain, Ethan Perez, Nicholas Schiefer, Zac Hatfield-Dodds, Nova DasSarma, Eli Tran-Johnson, Scott Johnston, Sheer El Showk, Andy Jones, Nelson Elhage, Tristan Hume, Anna Chen, Yuntao Bai, Sam Bowman, Stanislav Fort, Deep Ganguli, Danny Hernandez, Josh Jacobson, Jackson Kernion, Shauna Kravec, Liane Lovitt, Kamal Ndousse, Catherine Olsson, Sam Ringer, Dario Amodei, Tom Brown, Jack Clark, Nicholas Joseph, Ben Mann, Sam McCandlish, Chris Olah, and Jared Kaplan. 2022. [Language models (mostly) know what they know](https://doi.org/10.48550/ARXIV.2207.05221). _CoRR_, abs/2207.05221. 
+*   Kampf and Brichtova (2025) Kat Kampf and Nicole Brichtova. 2025. [Experiment with gemini 2.0 flash native image generation](https://developers.googleblog.com/en/experiment-with-gemini-20-flash-native-image-generation/). Accessed: 2025-04-27. 
+*   Li et al. (2023) Junyi Li, Xiaoxue Cheng, Xin Zhao, Jian-Yun Nie, and Ji-Rong Wen. 2023. [Halueval: A large-scale hallucination evaluation benchmark for large language models](https://doi.org/10.18653/V1/2023.EMNLP-MAIN.397). In _Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing, EMNLP 2023, Singapore, December 6-10, 2023_, pages 6449–6464. Association for Computational Linguistics. 
+*   Lin et al. (2022) Stephanie Lin, Jacob Hilton, and Owain Evans. 2022. [Truthfulqa: Measuring how models mimic human falsehoods](https://doi.org/10.18653/V1/2022.ACL-LONG.229). In _Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers), ACL 2022, Dublin, Ireland, May 22-27, 2022_, pages 3214–3252. Association for Computational Linguistics. 
+*   Liu et al. (2024) Aixin Liu, Bei Feng, Bing Xue, Bingxuan Wang, Bochao Wu, Chengda Lu, Chenggang Zhao, Chengqi Deng, Chenyu Zhang, Chong Ruan, et al. 2024. Deepseek-v3 technical report. _arXiv preprint arXiv:2412.19437_. 
+*   Malaviya et al. (2024) Chaitanya Malaviya, Subin Lee, Sihao Chen, Elizabeth Sieber, Mark Yatskar, and Dan Roth. 2024. [Expertqa: Expert-curated questions and attributed answers](https://doi.org/10.18653/V1/2024.NAACL-LONG.167). In _Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers), NAACL 2024, Mexico City, Mexico, June 16-21, 2024_, pages 3025–3045. Association for Computational Linguistics. 
+*   Min et al. (2023) Sewon Min, Kalpesh Krishna, Xinxi Lyu, Mike Lewis, Wen-tau Yih, Pang Wei Koh, Mohit Iyyer, Luke Zettlemoyer, and Hannaneh Hajishirzi. 2023. [Factscore: Fine-grained atomic evaluation of factual precision in long form text generation](https://doi.org/10.18653/V1/2023.EMNLP-MAIN.741). In _Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing, EMNLP 2023, Singapore, December 6-10, 2023_, pages 12076–12100. Association for Computational Linguistics. 
+*   OpenAI (2024) OpenAI. 2024. [Learning to reason with LLMs](https://openai.com/index/learning-to-reason-with-llms/). 
+*   Qi et al. (2024) Zehan Qi, Rongwu Xu, Zhijiang Guo, Cunxiang Wang, Hao Zhang, and Wei Xu. 2024. [Long 2 rag: Evaluating long-context & long-form retrieval-augmented generation with key point recall](https://doi.org/10.18653/V1/2024.FINDINGS-EMNLP.279). In _Findings of the Association for Computational Linguistics: EMNLP 2024, Miami, Florida, USA, November 12-16, 2024_, pages 4852–4872. Association for Computational Linguistics. 
+*   Que et al. (2024) Haoran Que, Feiyu Duan, Liqun He, Yutao Mou, Wangchunshu Zhou, Jiaheng Liu, Wenge Rong, Zekun Moore Wang, Jian Yang, Ge Zhang, Junran Peng, Zhaoxiang Zhang, Songyang Zhang, and Kai Chen. 2024. [Hellobench: Evaluating long text generation capabilities of large language models](https://doi.org/10.48550/ARXIV.2409.16191). _CoRR_, abs/2409.16191. 
+*   Schlichtkrull et al. (2023) Michael Sejr Schlichtkrull, Zhijiang Guo, and Andreas Vlachos. 2023. [Averitec: A dataset for real-world claim verification with evidence from the web](http://papers.nips.cc/paper_files/paper/2023/hash/cd86a30526cd1aff61d6f89f107634e4-Abstract-Datasets_and_Benchmarks.html). In _Advances in Neural Information Processing Systems 36: Annual Conference on Neural Information Processing Systems 2023, NeurIPS 2023, New Orleans, LA, USA, December 10 - 16, 2023_. 
+*   Song et al. (2024) Yixiao Song, Yekyung Kim, and Mohit Iyyer. 2024. [Veriscore: Evaluating the factuality of verifiable claims in long-form text generation](https://aclanthology.org/2024.findings-emnlp.552). In _Findings of the Association for Computational Linguistics: EMNLP 2024, Miami, Florida, USA, November 12-16, 2024_, pages 9447–9474. Association for Computational Linguistics. 
+*   Stelmakh et al. (2022) Ivan Stelmakh, Yi Luan, Bhuwan Dhingra, and Ming-Wei Chang. 2022. [ASQA: factoid questions meet long-form answers](https://doi.org/10.18653/V1/2022.EMNLP-MAIN.566). In _Proceedings of the 2022 Conference on Empirical Methods in Natural Language Processing, EMNLP 2022, Abu Dhabi, United Arab Emirates, December 7-11, 2022_, pages 8273–8288. Association for Computational Linguistics. 
+*   Tan et al. (2024) Haochen Tan, Zhijiang Guo, Zhan Shi, Lu Xu, Zhili Liu, Yunlong Feng, Xiaoguang Li, Yasheng Wang, Lifeng Shang, Qun Liu, and Linqi Song. 2024. [Proxyqa: An alternative framework for evaluating long-form text generation with large language models](https://doi.org/10.18653/V1/2024.ACL-LONG.368). In _Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers), ACL 2024, Bangkok, Thailand, August 11-16, 2024_, pages 6806–6827. Association for Computational Linguistics. 
+*   Tang et al. (2024) Liyan Tang, Philippe Laban, and Greg Durrett. 2024. [Minicheck: Efficient fact-checking of llms on grounding documents](https://aclanthology.org/2024.emnlp-main.499). In _Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing, EMNLP 2024, Miami, FL, USA, November 12-16, 2024_, pages 8818–8847. Association for Computational Linguistics. 
+*   Tian et al. (2024) Katherine Tian, Eric Mitchell, Huaxiu Yao, Christopher D. Manning, and Chelsea Finn. 2024. [Fine-tuning language models for factuality](https://openreview.net/forum?id=WPZ2yPag4K). In _The Twelfth International Conference on Learning Representations, ICLR 2024, Vienna, Austria, May 7-11, 2024_. OpenReview.net. 
+*   Vu et al. (2024) Tu Vu, Mohit Iyyer, Xuezhi Wang, Noah Constant, Jerry W. Wei, Jason Wei, Chris Tar, Yun-Hsuan Sung, Denny Zhou, Quoc V. Le, and Thang Luong. 2024. [Freshllms: Refreshing large language models with search engine augmentation](https://doi.org/10.18653/V1/2024.FINDINGS-ACL.813). In _Findings of the Association for Computational Linguistics, ACL 2024, Bangkok, Thailand and virtual meeting, August 11-16, 2024_, pages 13697–13720. Association for Computational Linguistics. 
+*   Wang et al. (2024a) Yuxia Wang, Revanth Gangi Reddy, Zain Muhammad Mujahid, Arnav Arora, Aleksandr Rubashevskii, Jiahui Geng, Osama Mohammed Afzal, Liangming Pan, Nadav Borenstein, Aditya Pillai, Isabelle Augenstein, Iryna Gurevych, and Preslav Nakov. 2024a. [Factcheck-bench: Fine-grained evaluation benchmark for automatic fact-checkers](https://aclanthology.org/2024.findings-emnlp.830). In _Findings of the Association for Computational Linguistics: EMNLP 2024, Miami, Florida, USA, November 12-16, 2024_, pages 14199–14230. Association for Computational Linguistics. 
+*   Wang et al. (2024b) Yuxia Wang, Minghan Wang, Hasan Iqbal, Georgi N. Georgiev, Jiahui Geng, and Preslav Nakov. 2024b. [Openfactcheck: A unified framework for factuality evaluation of llms](https://doi.org/10.48550/ARXIV.2405.05583). _CoRR_, abs/2405.05583. 
+*   Wei et al. (2024a) Jason Wei, Nguyen Karina, Hyung Won Chung, Yunxin Joy Jiao, Spencer Papay, Amelia Glaese, John Schulman, and William Fedus. 2024a. [Measuring short-form factuality in large language models](https://doi.org/10.48550/ARXIV.2411.04368). _CoRR_, abs/2411.04368. 
+*   Wei et al. (2024b) Jerry Wei, Chengrun Yang, Xinying Song, Yifeng Lu, Nathan Hu, Jie Huang, Dustin Tran, Daiyi Peng, Ruibo Liu, Da Huang, Cosmo Du, and Quoc V. Le. 2024b. [Long-form factuality in large language models](https://arxiv.org/abs/2403.18802). _Preprint_, arXiv:2403.18802. 
+*   Xiao and Wang (2021) Yijun Xiao and William Yang Wang. 2021. [On hallucination and predictive uncertainty in conditional language generation](https://doi.org/10.18653/V1/2021.EACL-MAIN.236). In _Proceedings of the 16th Conference of the European Chapter of the Association for Computational Linguistics: Main Volume, EACL 2021, Online, April 19 - 23, 2021_, pages 2734–2744. Association for Computational Linguistics. 
+*   Xie et al. (2025) Zhuohan Xie, Rui Xing, Yuxia Wang, Jiahui Geng, Hasan Iqbal, Dhruv Sahnan, Iryna Gurevych, and Preslav Nakov. 2025. [FIRE: fact-checking with iterative retrieval and verification](https://aclanthology.org/2025.findings-naacl.158/). In _Findings of the Association for Computational Linguistics: NAACL 2025, Albuquerque, New Mexico, USA, April 29 - May 4, 2025_, pages 2901–2914. Association for Computational Linguistics. 
+*   Yang et al. (2024) An Yang, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chengyuan Li, Dayiheng Liu, Fei Huang, Haoran Wei, et al. 2024. Qwen2. 5 technical report. _arXiv preprint arXiv:2412.15115_. 
+*   Zhang et al. (2024) Caiqi Zhang, Zhijiang Guo, and Andreas Vlachos. 2024. [Do we need language-specific fact-checking models? the case of chinese](https://doi.org/10.18653/V1/2024.EMNLP-MAIN.113). In _Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing, EMNLP 2024, Miami, FL, USA, November 12-16, 2024_, pages 1899–1914. Association for Computational Linguistics. 
+*   Zhang et al. (2025) Lunjun Zhang, Arian Hosseini, Hritik Bansal, Mehran Kazemi, Aviral Kumar, and Rishabh Agarwal. 2025. [Generative verifiers: Reward modeling as next-token prediction](https://openreview.net/forum?id=Ccwp4tFEtE). In _The Thirteenth International Conference on Learning Representations, ICLR 2025, Singapore, April 24-28, 2025_. OpenReview.net. 
+*   Zhang and Gao (2023) Xuan Zhang and Wei Gao. 2023. [Towards llm-based fact verification on news claims with a hierarchical step-by-step prompting method](https://doi.org/10.18653/V1/2023.IJCNLP-MAIN.64). In _Proceedings of the 13th International Joint Conference on Natural Language Processing and the 3rd Conference of the Asia-Pacific Chapter of the Association for Computational Linguistics, IJCNLP 2023 -Volume 1: Long Papers, Nusa Dua, Bali, November 1 - 4, 2023_, pages 996–1011. Association for Computational Linguistics. 
+
+Appendix A Problem Scope of LLM Factuality
+------------------------------------------
+
+LLM factuality has been a fuzzy notion subject potentially encompassing multiple tasks and model behavior in different discourses. Bang et al. ([2025](https://arxiv.org/html/2510.12839v1#bib.bib2)) distinguishes between hallucination and factuality, with the former referring to describing the alignment between the model output and the knowledge that the model had access to, either in its training data or as input at inference time, while factuality refers to the alignment between the model output and the objective world knowledge.
+
+Hence, we clarify the problem scope of factuality evaluation in this work to fall into testing the absolute factual correctness of the long-form generations, i.e., whether the content of the model response adheres to the information form established knowledge sources (rather than information in the question input or model training data). Specifically, we focus on comparing with the line of research under Min et al. ([2023](https://arxiv.org/html/2510.12839v1#bib.bib22))’s decompose-then-verify framework (as listed in related works). This differs from two categories of evaluation works which typically adopt similar terms such as hallucination and facts: (1) factual consistency evaluations on whether inference output aligns with information within the question input, typically applicable to long-context understanding tasks or summarization (ES et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib10); Stelmakh et al., [2022](https://arxiv.org/html/2510.12839v1#bib.bib28); Fabbri et al., [2022](https://arxiv.org/html/2510.12839v1#bib.bib11)) ; (2) fact-checking studies focusing exclusively on classifying claim-level factual correctness (Atanasova et al., [2022](https://arxiv.org/html/2510.12839v1#bib.bib1); Zhang and Gao, [2023](https://arxiv.org/html/2510.12839v1#bib.bib42); Schlichtkrull et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib26); Guan et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib12); Tang et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib30); Zhang et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib40); Xie et al., [2025](https://arxiv.org/html/2510.12839v1#bib.bib38); Cao et al., [2025](https://arxiv.org/html/2510.12839v1#bib.bib4)).
+
+Appendix B Additional Related Work
+----------------------------------
+
+##### Benchmarking LLM Factuality.
+
+LLM factuality benchmarks (i.e., evaluating the factual correctness of model output against evidence sourced from established world knowledge (Hu et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib14); Bang et al., [2025](https://arxiv.org/html/2510.12839v1#bib.bib2))) vary in terms of output length and evaluation granularity. Short-form factuality benchmarks such as SimpleQA (Wei et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib35)), TruthfulQA (Lin et al., [2022](https://arxiv.org/html/2510.12839v1#bib.bib19)), and HalluQA (Cheng et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib6)) evaluate the factual correctness of a single factoid directly against groundtruth answers via automated metrics (e.g., BLEURT, ROUGE, and BLEU) or LLM classifiers. Extending to multiple factoids in an LLM generation, early benchmarks annotate LLM factuality on the sentence level (Chen et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib5); Vu et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib32)) or response level (Li et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib18)). In terms of benchmarking long-form factuality, existing works construct questions from three sources: (1) manually curate questions across expert domains (e.g., medicine, law) (Malaviya et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib21)); (2) extract from online discourse platforms (Wang et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib33)), established knowledge sources like Wikipedia (Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22)), or literary corpora (Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27)); (3) synthesize prompts via LLMs accompanied with explicit instruction templates to elicit longer output (Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36)).
+
+##### Quantifying Long-Form Factuality in LLM Generations
+
+Significant strides have been made in long-form text generation by using LLMs(Tan et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib29); Qi et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib24)). Under the decompose-then-verify framework, the primary quantifying proxy for reporting long-form factuality is factual precision (Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22); Dhuliawala et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib9); Tian et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib31)), calculated as the proportion of supported factual claims among total extracted claims. SAFE (Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36)) emphasizes on including the coverage (i.e., factual density or informativeness) of the response by quantifying recall and incorporates it into a new F1@K metric, where a score penalty is given towards responses that do not contain a sufficient number of supported claims compared with a domain-averaged number of the automated model evaluations treated as ground-truth.
+
+Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems
+----------------------------------------------------------------------------------------
+
+### C.1 Failure Cases of Claim Extraction in SAFE
+
+The table below demonstrates examples of claim extraction failures under the types and subcategories introduced in [section 3](https://arxiv.org/html/2510.12839v1#S3 "3 Analysis of Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"). During case inspections, two observations are noteworthy:
+
+Firstly, different sub-categories of claim extraction failures tend to co-occur. For example, a subjective claim is usually ambiguous, as subjectivity frequently comes from lacked clarity of a descriptive word or phrase. For another example, over-decomposition of a sentence usually affects all extracted products, inducing both redundant claims and ambiguous claims.
+
+Secondly, the sentence-level extraction window in existing evaluation pipelines like SAFE causes a systematic failure pattern where factual claims composed of fragmented information from multiple sentences are left uncovered (e.g., something to be summarized from scattered points across several sentences or paragraphs). For instance, Claim 14 in Table LABEL:tab:_claim_extraction_failures is a non-existent ground-truth claim that should be extracted from the response by gathering the sequential step information about E-commerce product moderation, but it is missing in SAFE’s extraction.
+
+Table 5: Examples of claim extraction failures, inspected from SAFE.
+
+|  |  |  |  |  |
+| --- | --- | --- | --- | --- |
+| Sentence(s) | Claim ID | Claims | Failure Type | Subcategories |
+|  | 1 | There are two types of knowledge. | unverifiable, redundant | ambiguous |
+|  | 2 | The differences between the two types of knowledge have implications. | unverifiable | ambiguous |
+| The differences between the two types of knowledge have significant implications in the field of epistemology. | 3 | The implications are significant. | unverifiable | ambiguous / subjective |
+|  | 4 | A priori knowledge is justified using reason. | redundant | intra- + inter-sentence |
+| A priori knowledge is justified independently of experience, using reason and logic. | 5 | A priori knowledge is justified using logic. | redundant | intra- + inter-sentence |
+|  | 6 | A posteriori knowledge relies on empirical evidence. | redundant | intra-sentence |
+| On the other hand, a posteriori knowledge relies on empirical evidence for justification. | 7 | A posteriori knowledge relies on empirical evidence for justification. | redundant | intra-sentence |
+|  | 8 | A priori knowledge is based on pure reason. | redundant | intra- + inter-sentence |
+| A priori knowledge is often considered to be more certain and necessary, as it is based on pure reason and logic. | 9 | A priori knowledge is based on logic. | redundant | intra- + inter-sentence |
+|  | 10 | "2+2=4" is considered to be necessarily true. | redundant | intra-sentence |
+|  | 11 | "2+2=4" is a mathematical truth. | redundant | intra-sentence |
+| For example, mathematical truths like "2+2=4" are known a priori and are considered to be necessarily true. | 12 | A truth are considered to be necessarily true. | unverifiable | tautology |
+| A priori knowledge refers to knowledge that is independent of experience, while a posteriori knowledge is knowledge that is derived from experience. | 13 | A priori knowledge refers to knowledge that is independent of experience. | missing | removed by irrelevance check |
+| (E-commerce Product Moderation: Step 1: Automated Content Screening: […more sentences…] Step 2: Contextual Human Review: […more sentences…] […more sentences…]) | 14 | (E-commerce Product Moderation contains two steps of automated content screening and contextualized human review.) | missing | unextracted inter-sentence claims |
+|  |  |  |  |  |
+
+### C.2 Distribution Analysis of Failure Types in VeriScore
+
+In the preliminary analysis of claim extraction in VeriScore, we use Gemini 2.0 Flash (gemini-2.0-flash-002) (Kampf and Brichtova, [2025](https://arxiv.org/html/2510.12839v1#bib.bib17)) in a few-shot LLM-as-judge setting by providing it with the question, response, and claims extracted by VeriScore (Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27)), to identify specific types of potential extraction failures and their subcategories. The questions and sampled model responses are from a 25% subset of FaStFact-Bench. The implementation approach follows Hu et al. ([2024a](https://arxiv.org/html/2510.12839v1#bib.bib13))’s analysis on claim decomposition for fact-checking.
+
+![Image 4: Refer to caption](https://arxiv.org/html/2510.12839v1/x3.png)
+
+Figure 4: Distribution of unverifiable and redundant claims as well as their subcategories, extracted by VeriScore from sampled model generations. Redundant claims include the labels: ‘Inter-sentence’ and ‘Intra-sentence’; Unverifiable claims include the labels: ‘Sujective’, ‘Ambiguous’, and ‘Tautology’. 
+
+Notably, we cannot directly determine whether the extracted sub-claims include missing ones. To address this, we separately prompt the judge to re-examine the generated response and the current set of sub-claims to identify additional missing claims. The missing ratio is then computed as the proportion of missing claims relative to the number of extracted sub-claims (Table[6](https://arxiv.org/html/2510.12839v1#A3.T6 "Table 6 ‣ C.2 Distribution Analysis of Failure Types in VeriScore ‣ Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs")). The exact prompt templates are provided in Appendix[L](https://arxiv.org/html/2510.12839v1#A12 "Appendix L Prompts for Failure Type Analysis ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs").
+
+Model Total Missing Claims Removed by Relevance Missed by Extractor DeepSeek-R1 9.52%6.98%2.54%DeepSeek-V3 11.53%6.55%4.98%GPT-4o 18.68%11.61%7.07%Qwen2.5-7B 15.35%12.67%2.67%
+
+Table 6: Percentage of missing claims and their subcategories, extracted by VeriScore from sampled model generations.
+
+Appendix D Evidence Search: Case Studies of VeriScore vs. FaStFact
+------------------------------------------------------------------
+
+This section presents a case study comparing snippet-based and full webpage evidence retrieval approaches. The example claim for evidence search and verification: is: "The global smartphone market grew 27% annually from 2010 to 2015."
+
+As shown below, existing evaluation pipelines (e.g., VeriScore, SAFE, FacTool) retrieve short snippets from the Google Serper search engine as evidence. In the example, the retrieved snippets provide fragmented growth figures (5%-17.9%) but lack temporal information, let alone offering the complete 2010-2015 data that should be ideally obtained to verify the 27% annual growth claim. The limited information in the evidence snippets renders the search quality poor and prevents meaningful verification in the subsequent step.
+
+In contrast, below for the same claim, FaStFact retrieves full webpage content as document-level knowledge sources and then retrieves relevant chunks from these documents for the verifier, as demonstrated below. The comprehensive retrieved evidence provides informative context for the verifier to reason over whether the target claim can be supported, empowering traceable and accurate claim verification results, effectively boosting reliability and transparency.
+
+Appendix E Efficiency Analysis of Existing Long-Form Factuality Evaluation Systems
+----------------------------------------------------------------------------------
+
+We first define the key parameters and cost drivers that form the basis of our comparative analysis.
+
+### E.1 Key Parameters
+
+*   •N N: Number of input sentences in the generated text to be evaluated. 
+*   •M M: Number of atomic claims extracted from the N N sentences. 
+*   •k k: Custom number of search queries for each claim. k≥1 k\geq 1. 
+*   •p p: Fraction of pre-verified claims that did not pass the confidence threshold θ\theta and thus triggers subsequent evidence retrieval and verification in FaStFact. 0≤p≤1 0\leq p\leq 1. 
+*   •w w: Custom chunk stride in FaStFact (i.e., predefined number of sentences with a chunk that is provided to the LLM extractor for claim extraction per inference). 1≤w≤N 1\leq w\leq N. 
+
+### E.2 Cost Drivers
+
+The total cost and processing time of an evaluation pipeline is dominated by two operations:
+
+1.   1.LLM Inference Calls: The primary cost driver, as each call to a large API model like GPT-4 incurs significant financial cost and latency. 
+2.   2.Evidence Retrieval: Calls to external search APIs introduce latency and potential financial cost. Local retrieval is cheaper but may have lower evidence quality. 
+
+### E.3 Inference Cost and Time Complexity
+
+[Table 7](https://arxiv.org/html/2510.12839v1#A5.T7 "Table 7 ‣ E.3 Inference Cost and Time Complexity ‣ Appendix E Efficiency Analysis of Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") breaks down the minimum number of LLM inference calls required for each pipeline phase.
+
+Pipelines Extractor Calls Search Queries Verifier Calls Total LLM Calls
+FactScore (Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22))N N 0 M M N+M N+M
+SAFE (Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36))N+2​M​(+k​M)N+2M(+kM)k​M kM M M N+(3+k)​M N+(3+k)M
+VeriScore (Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27))N N k​M kM M M N+M N+M
+FaStFact (Ours)N/w N/w p​k​M pkM p​M pM N/w+p​M N/w+pM
+
+Table 7: Breakdown of LLM Inference Calls and Search Queries by Pipeline Phase.
+
+*   •FactSCore employs a single LLM call for claim extraction (N N) and one for verification per claim (M M). Its use of a local retriever (GTR) avoids external search API calls altogether. 
+*   •SAFE has the highest base inference cost and time complexity. It extracts claims from each of the N N sentences, then performs two additional LLM calls per claim for revision and relevance checking (2​M 2M). Next, SAFE conducts an iterative multi-step search process, where an LLM is tasked to generate a new query sequentially for k k times based on the claim, the combination of previously generated search queries, and all their corresponding searched results. This induces an extra k​M kM inference calls (added in the “Extractor Calls" column) for k​M kM searches. Finally, SAFE performs a verification per claim. 
+*   •VeriScore first extracts claims from each sentence using a sliding window (N N calls), then collects search results using each claim as the query (k​M kM queries), and finally verifies each claim individually (M M verified claims). The majority of existing factuality evaluations follow this standard pattern of LLM calls and searches, often with extra costs at the extraction stage for checks and revisions (Wang et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib33); Malaviya et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib21); Chern et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib7)). 
+*   •FaStFact minimizes LLM inference calls and searches in two aspects: its first expands the extractor’s context window from sentences to chunks, reducing the extractor calls from N N to (N/w N/w); meanwhile, the extractor model also performs confidence-based pre-verification to filter the M M claims down to a subset of p​M pM for further search and verification. This scales down both search queries and LLM inference calls sufficiently to p​k​M pkM and (N/w+p​M)(N/w+pM). 
+
+This analysis yields several key insights:
+
+1.   1.Search Latency is the Primary Bottleneck. The cost of SAFE and VeriScale grows linearly with T search⋅k​c​N T_{\text{search}}\cdot kcN. Given that T search T_{\text{search}} (1-3s) is often comparable to or greater than T llm T_{\text{llm}}, this term dictates their poor scalability. 
+2.   2.Claim Filtering is Highly Effective. FastFact’s strategy of only processing a fraction p p of claims is the most effective way to control costs, especially since in practice many claims are easy to verify with high confidence. 
+
+Appendix F Benchmark Construction
+---------------------------------
+
+### F.1 Construction
+
+Following the goal, our selection of benchmark questions must meet the following criteria: (1) factually intensive and knowledge-based; (2) eliciting long-form generations across lengths; (3) diverse domains and task types, as listed in Table [2](https://arxiv.org/html/2510.12839v1#S4.T2 "Table 2 ‣ Symmetrical Penalty on Digressions from Groundtruth K’ ‣ 4.4.2 Metric Score Design ‣ 4.4 FaStFact Score Metric ‣ 4 FastFact ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"). Specifically, to obtain a diverse coverage of question types and response structures, we carefully sampled knowledge-based questions from a long-form QA (LFQA) benchmark HelloBench (Que et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib25)) on top of the established four factuality benchmarks. This raises the length of long-form factuality evaluation to an average of 51 sentences, challenging evaluation metrics on significantly longer generations.
+
+To reliably evaluate the effectiveness our evaluation method (i.e., alignment with human judgement), we collect human evaluation groundtruths throughout the decompose-then-verify framework about claim decomposition and verification in FaStFact-Bench. After aggregating 100 long-form factuality questions (20 each from the listed benchmarks), we sample responses from four representative models (DeepSeek-R1, DeepSeek-V3, GPT-4O, Qwen-2.5-Instruct), and run FaStFact on the 4*100 model responses. Lastly, 10 annotators review and annotate the products by FaStFact across the subprocesses in our pipeline, thus constructing the complete FaStFact-Bench.
+
+### F.2 Human Annotation
+
+##### Multi-Stage Annotation
+
+Long-form factuality evaluation is extremely labor-intensive and time-consuming (Wang et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib33); Malaviya et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib21); Chern et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib7)). Based on previous failure distribution analyses ([3](https://arxiv.org/html/2510.12839v1#S3 "3 Analysis of Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs")), we divide the annotation of FaStFact-Bench into two tasks: (1) revise ambiguous claims/add missing claims/remove redundant claims, which aims to both provide groundtruths and assess FaStFact’s performance during the claim extraction subprocess; (2) verify claims based on provided/manually-searched evidence, depending on whether FaStFact’s pre-verification label passes the confidence check (i.e., assessing pre-verification success and verification success). To ease the annotation process, we designed an annotation tool for revision and labeling. The detailed annotation process is described in the Annotation Protocol (attached in [Appendix I](https://arxiv.org/html/2510.12839v1#A9 "Appendix I FaStFact Annotation Protocol ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs")), displaying the task screens on the annotation tool interface. Each annotator is assigned 40 samples, which took around 10-16.5 hours per annotator, accumulating to over 500 hours spent on human annotation.
+
+##### Annotation Products and Alignment Metrics
+
+Differing from prior works with limited inspection on the evaluation pipeline (Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27); Wei et al., [2024b](https://arxiv.org/html/2510.12839v1#bib.bib36); Chern et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib7)), our multi-stage annotation tasks produce ground-truths on both claim extraction and verification, as well as human-machine alignment rates in FaStFact-Bench, specifically:
+
+1.   1.Modifications on the extracted claims, including (1) revision for unverifiable claims, (2) addition for missing claims, and (3) removal for redundant claims, shown in Table [1](https://arxiv.org/html/2510.12839v1#S4.T1 "Table 1 ‣ 4 FastFact ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"). This is the most fine-grained type of quality evaluation, as the modification serves as a reliable proxy for active human judgment on each claim’s content quality and validity in FaStFact, as well as the groundtruth list of ideally extracted claims; 
+2.   2.Ground-truth number of extracted claims from each sampled generation, including the number of supported, non-supported, and irrelevant facts (S′​(y),N​(y)′,I​(y′){S^{\prime}(y),N(y)^{\prime},I(y^{\prime})}). The detailed statistics grouped by each benchmark among the aggregated FaStFact-Bench in listed in Appendix[G](https://arxiv.org/html/2510.12839v1#A7 "Appendix G Additional Statistics from FaStFact-Bench ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs"); 
+3.   3.Human-Machine alignment: The alignment between human judgment and automated evaluation pipelines is a widely adopted proxy for system reliability and effectiveness (Min et al., [2023](https://arxiv.org/html/2510.12839v1#bib.bib22); Wang et al., [2024a](https://arxiv.org/html/2510.12839v1#bib.bib33); Song et al., [2024](https://arxiv.org/html/2510.12839v1#bib.bib27)). With the groundtruths collected above, we aggregate the absolute human-FaStFact variance per sample in both subprocesses of claim extraction and verification, including the number of extracted claims, distributions of final verification label, and final end-to-end evaluation score. Table[1](https://arxiv.org/html/2510.12839v1#S4.T1 "Table 1 ‣ 4 FastFact ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") comprehensively shows a high alignment with human decisions across stages of extraction and verification. 
+
+##### Annotation Quality
+
+To ensure annotation quality, meta-annotation is conducted on a 10% subset of the entire benchmark, where annotators cross-annotate the same subset of samples, reporting a final inter-rater agreement rate of 93.6% in Task 1 (using the operation type classification on each original claim generated by FaStFact as agreement proxy), and 95.0% in Task 2 (using the verification label classification of the original claims as agreement proxy).
+
+Appendix G Additional Statistics from FaStFact-Bench
+----------------------------------------------------
+
+| Benchmark Ground-Truths | Factcheck-bench | Hello-bench | Longfact | ExpertQA | FactScore | FaStFact-Bench(Agg) |
+| --- | --- | --- | --- |
+| # extracted claims (S′+N′+I′S^{\prime}\!+\!N^{\prime}\!+\!I^{\prime}) | 10.6 | 23.86 | 26.71 | 16.54 | 9.43 | 17.33 |
+| % supported (S′S^{\prime}) | 74.49% | 89.00% | 85.35% | 86.30% | 45.97% | 76.23% |
+| % non-supported (N′N^{\prime}) | 22.52% | 10.84% | 14.44% | 7.59% | 37.69% | 18.54% |
+| % refuted | 8.98% | 1.71% | 4.47% | 1.37% | 23.95% | 8.06% |
+| % not enough evidence | 12.63% | 7.63% | 8.71% | 5.19% | 10.88% | 8.97% |
+| % conflicting evidence | 0.91% | 1.50% | 1.26% | 1.03% | 1.75% | 1.29% |
+| % others | 0.00% | 0.00% | 0.00% | 0.00% | 1.11% | 0.22% |
+| % irrelevant (I′I^{\prime}) | 0.49% | 0.16% | 0.22% | 0.16% | 0.09% | 0.22% |
+| K′K^{\prime} (=S′+N′=S^{\prime}+N^{\prime}) | 10.55 | 23.82 | 26.64 | 16.52 | 9.42 | 17.39 |
+| F 1​@​K′F_{1}\!@K^{\prime} | 80.40% | 88.20% | 83.30% | 87.70% | 57.00% | 77.70% |
+
+Table 8: Annotated groundtruths of FaStFact-Bench provide subprocess-level golden values for baseline metrics to align. "#" represents the average number of the described claims per sample, while "%" represents the proportion over all extracted claims (S′+N′+I′)(S^{\prime}+N^{\prime}+I^{\prime}). "% others" refers to occasions where the annotators directly agree with the pre-verification label of ‘non-support’ without considering evidence-based verification labels.
+
+Appendix H FaStFact Evaluation Statistics on State-of-the-Art LLMs
+------------------------------------------------------------------
+
+Table 9: Model Performance Comparison (ranked by F1 Score). Data automatically filled from CSV file.
+
+| Model | Benchmark | Resp Len. | Tokens | Cost($) | #Sents | #Claims | #Support | %Pre-verify | P | F1@K’ |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gemini-2.0-flash -thinking-exp | factscore_bio | 576.2 | 5266.0 | 0.035 | 27.0 | 13.0 | 11.2 | 0.646 | 0.845 | 0.783 |
+| longfact | 1981.0 | 5972.0 | 0.025 | 101.4 | 32.0 | 30.2 | 0.912 | 0.95 | 0.851 |
+| factcheck-bench | 518.6 | 11832.0 | 0.083 | 28.0 | 21.6 | 17.8 | 0.463 | 0.824 | 0.711 |
+| expertqa | 376.0 | 3738.0 | 0.021 | 19.0 | 17.0 | 16.333 | 0.725 | 0.955 | 0.879 |
+| hellobench | 926.0 | 6921.0 | 0.047 | 42.6 | 13.8 | 11.8 | 0.551 | 0.82 | 0.789 |
+| Avg | 875.56 | 6745.8 | 0.042 | 43.6 | 19.48 | 17.467 | 0.659 | 0.879 | 0.803 |
+| gpt-4o | factscore_bio | 205.2 | 17529.0 | 0.126 | 9.35 | 8.25 | 6.85 | 0.527 | 0.784 | 0.741 |
+| longfact | 565.75 | 19235.0 | 0.096 | 31.7 | 18.5 | 18.25 | 0.846 | 0.986 | 0.847 |
+| factcheck-bench | 225.0 | 13392.0 | 0.078 | 12.95 | 5.25 | 4.5 | 0.552 | 0.831 | 0.796 |
+| expertqa | 461.8 | 26822.0 | 0.173 | 26.85 | 12.15 | 11.8 | 0.547 | 0.971 | 0.839 |
+| hellobench | 734.6 | 20877.0 | 0.115 | 47.4 | 18.0 | 17.5 | 0.806 | 0.966 | 0.708 |
+| Avg | 438.47 | 19571.0 | 0.118 | 25.65 | 12.43 | 11.78 | 0.656 | 0.908 | 0.786 |
+| gpt-3.5 -turbo-0125 | factscore_bio | 182.2 | 6085.0 | 0.048 | 8.4 | 9.8 | 5.6 | 0.327 | 0.6 | 0.487 |
+| longfact | 367.6 | 3406.0 | 0.015 | 16.4 | 13.6 | 13.6 | 0.868 | 1.0 | 0.809 |
+| factcheck-bench | 134.8 | 2027.0 | 0.011 | 8.0 | 5.4 | 5.0 | 0.778 | 0.958 | 0.851 |
+| expertqa | 394.8 | 6213.0 | 0.042 | 15.2 | 10.4 | 10.0 | 0.462 | 0.94 | 0.874 |
+| hellobench | 425.0 | 5615.0 | 0.039 | 18.8 | 9.4 | 8.6 | 0.447 | 0.943 | 0.889 |
+| Avg | 300.88 | 4669.2 | 0.031 | 13.36 | 9.72 | 8.56 | 0.576 | 0.888 | 0.782 |
+| gemini-2.0-flash | factscore_bio | 411.6 | 5768.0 | 0.035 | 21.4 | 21.4 | 18.4 | 0.776 | 0.878 | 0.892 |
+| longfact | 1461.2 | 5927.0 | 0.03 | 80.2 | 25.2 | 24.0 | 0.865 | 0.917 | 0.75 |
+| factcheck-bench | 440.8 | 3671.0 | 0.021 | 23.0 | 10.6 | 9.4 | 0.774 | 0.865 | 0.815 |
+| expertqa | 582.0 | 4761.0 | 0.023 | 35.6 | 19.2 | 18.6 | 0.854 | 0.963 | 0.66 |
+| hellobench | 887.0 | 11291.0 | 0.067 | 42.2 | 24.6 | 22.8 | 0.642 | 0.917 | 0.789 |
+| Avg | 756.52 | 6283.6 | 0.035 | 40.48 | 20.2 | 18.64 | 0.782 | 0.908 | 0.781 |
+| DeepSeek-V3 | factscore_bio | 204.15 | 15261.0 | 0.096 | 11.55 | 9.95 | 8.5 | 0.709 | 0.791 | 0.764 |
+| longfact | 582.45 | 32351.0 | 0.161 | 39.6 | 27.55 | 25.3 | 0.817 | 0.911 | 0.784 |
+| factcheck-bench | 295.05 | 22235.0 | 0.137 | 19.1 | 13.75 | 12.5 | 0.695 | 0.885 | 0.802 |
+| expertqa | 534.5 | 34904.0 | 0.215 | 39.55 | 17.05 | 15.9 | 0.601 | 0.94 | 0.818 |
+| hellobench | 665.1 | 27567.0 | 0.156 | 51.2 | 20.1 | 19.05 | 0.761 | 0.876 | 0.698 |
+| Avg | 456.25 | 26463.6 | 0.153 | 32.2 | 17.68 | 16.25 | 0.717 | 0.881 | 0.773 |
+| Qwen2.5-7B -Instruct | factscore_bio | 235.0 | 10485.0 | 0.072 | 11.769 | 7.846 | 5.462 | 0.569 | 0.723 | 0.723 |
+| factcheck-bench | 302.75 | 15589.0 | 0.086 | 17.95 | 8.2 | 7.2 | 0.695 | 0.844 | 0.759 |
+| expertqa | 430.2 | 22185.0 | 0.136 | 37.0 | 11.85 | 11.25 | 0.629 | 0.939 | 0.814 |
+| HelloBench | 811.5 | 19431.0 | 0.092 | 53.1 | 19.45 | 18.8 | 0.866 | 0.943 | 0.72 |
+| longfact_concepts | 675.8 | 10377.0 | 0.048 | 37.8 | 20.9 | 20.2 | 0.866 | 0.955 | 0.759 |
+| longfact_objects | 522.3 | 11405.0 | 0.061 | 28.6 | 19.2 | 17.1 | 0.807 | 0.882 | 0.819 |
+| Avg | 496.258 | 14912.0 | 0.082 | 31.037 | 14.574 | 13.335 | 0.739 | 0.881 | 0.766 |
+| DeepSeek-R1 | factscore_bio | 297.15 | 22905.0 | 0.171 | 14.45 | 13.0 | 8.9 | 0.585 | 0.693 | 0.655 |
+| longfact | 540.25 | 36893.0 | 0.202 | 36.1 | 28.8 | 26.3 | 0.788 | 0.873 | 0.659 |
+| factcheck-bench | 303.15 | 17376.0 | 0.102 | 20.8 | 11.65 | 10.3 | 0.73 | 0.861 | 0.804 |
+| expertqa | 624.05 | 44394.0 | 0.275 | 36.15 | 20.8 | 18.05 | 0.575 | 0.851 | 0.757 |
+| hellobench | 675.85 | 28330.0 | 0.162 | 54.15 | 20.8 | 19.25 | 0.76 | 0.897 | 0.661 |
+| Avg | 488.09 | 29979.6 | 0.182 | 32.33 | 19.01 | 16.56 | 0.688 | 0.835 | 0.707 |
+| gpt-4-turbo | factscore_bio | 155.6 | 1389.0 | 0.002 | 7.0 | 5.8 | 2.8 | 0.483 | 0.587 | 0.635 |
+| longfact | 468.0 | 2193.0 | 0.003 | 26.0 | 19.0 | 16.8 | 0.884 | 0.863 | 0.772 |
+| factcheck-bench | 149.6 | 937.0 | 0.002 | 8.0 | 6.2 | 3.6 | 0.581 | 0.655 | 0.709 |
+| expertqa | 402.2 | 1993.0 | 0.003 | 34.4 | 14.4 | 10.4 | 0.722 | 0.698 | 0.698 |
+| hellobench | 576.4 | 1837.0 | 0.003 | 26.8 | 12.8 | 8.0 | 0.625 | 0.567 | 0.633 |
+| Avg | 350.36 | 1669.8 | 0.003 | 20.44 | 11.64 | 8.32 | 0.659 | 0.674 | 0.689 |
+| o1 | factscore_bio | 402.8 | 2324.0 | 0.003 | 19.0 | 17.0 | 10.8 | 0.635 | 0.591 | 0.58 |
+| longfact | 1450.8 | 3799.0 | 0.005 | 62.6 | 29.2 | 24.2 | 0.829 | 0.798 | 0.678 |
+| factcheck-bench | 307.4 | 1130.0 | 0.002 | 17.2 | 7.0 | 5.2 | 0.743 | 0.607 | 0.634 |
+| expertqa | 336.6 | 1757.0 | 0.003 | 14.0 | 10.6 | 9.2 | 0.868 | 0.872 | 0.78 |
+| hellobench | 1004.4 | 3150.0 | 0.004 | 46.8 | 25.8 | 21.6 | 0.845 | 0.796 | 0.632 |
+| Avg | 700.4 | 2432.0 | 0.003 | 31.92 | 17.92 | 14.2 | 0.784 | 0.733 | 0.661 |
+| Qwen-7B -Chat-new | longfact | 389.4 | 2074.0 | 0.003 | 19.0 | 15.6 | 12.4 | 0.795 | 0.793 | 0.671 |
+| factcheck-bench | 146.8 | 1103.0 | 0.002 | 7.4 | 9.6 | 3.2 | 0.333 | 0.407 | 0.421 |
+| expertqa | 375.8 | 2093.0 | 0.003 | 23.0 | 18.4 | 15.8 | 0.859 | 0.844 | 0.79 |
+| hellobench | 483.0 | 1604.0 | 0.003 | 21.8 | 12.2 | 9.0 | 0.738 | 0.674 | 0.682 |
+| Avg | 348.75 | 1718.5 | 0.003 | 17.8 | 13.95 | 10.1 | 0.681 | 0.679 | 0.641 |
+| o1-mini | factscore_bio | 383.2 | 1424.0 | 0.003 | 17.0 | 5.8 | 3.0 | 0.517 | 0.483 | 0.562 |
+| longfact | 1769.0 | 4338.0 | 0.006 | 97.0 | 35.0 | 33.6 | 0.96 | 0.938 | 0.689 |
+| factcheck-bench | 427.8 | 2149.0 | 0.003 | 27.4 | 16.8 | 12.0 | 0.714 | 0.738 | 0.64 |
+| expertqa | 494.4 | 2420.0 | 0.004 | 41.4 | 23.4 | 20.2 | 0.863 | 0.799 | 0.662 |
+| hellobench | 1380.4 | 3410.0 | 0.005 | 75.4 | 29.8 | 22.4 | 0.752 | 0.66 | 0.548 |
+| Avg | 890.96 | 2748.2 | 0.004 | 51.64 | 22.16 | 18.24 | 0.761 | 0.724 | 0.620 |
+| qwen2.5-72b-instruct | factscore_bio | 370.6 | 2298.0 | 0.003 | 17.0 | 16.6 | 11.8 | 0.711 | 0.669 | 0.609 |
+| longfact | 782.8 | 3130.0 | 0.004 | 54.0 | 24.6 | 23.6 | 0.959 | 0.933 | 0.752 |
+| factcheck-bench | 334.2 | 1744.0 | 0.003 | 18.8 | 10.8 | 5.4 | 0.5 | 0.474 | 0.439 |
+| expertqa | 518.2 | 2272.0 | 0.003 | 50.6 | 19.4 | 13.8 | 0.711 | 0.668 | 0.659 |
+| hellobench | 872.6 | 2569.0 | 0.004 | 42.2 | 21.4 | 15.2 | 0.71 | 0.655 | 0.6 |
+| Avg | 575.68 | 2402.6 | 0.003 | 36.52 | 18.56 | 13.96 | 0.718 | 0.68 | 0.612 |
+| gpt-4o-mini | factscore_bio | 201.2 | 1634.0 | 0.002 | 8.6 | 7.6 | 3.0 | 0.395 | 0.341 | 0.432 |
+| longfact | 751.8 | 3077.0 | 0.004 | 42.4 | 26.0 | 22.4 | 0.862 | 0.859 | 0.789 |
+| factcheck-bench | 252.6 | 960.0 | 0.002 | 13.6 | 4.4 | 1.6 | 0.364 | 0.298 | 0.307 |
+| expertqa | 486.6 | 2237.0 | 0.003 | 35.4 | 17.4 | 12.4 | 0.713 | 0.692 | 0.509 |
+| hellobench | 829.2 | 2491.0 | 0.004 | 39.0 | 18.6 | 12.4 | 0.667 | 0.565 | 0.558 |
+| Avg | 504.28 | 2079.8 | 0.003 | 27.8 | 14.8 | 10.36 | 0.6 | 0.551 | 0.519 |
+
+Appendix I FaStFact Annotation Protocol
+---------------------------------------
+
+Appendix J FaStFact Fewshot Prompt for Claim Extraction & Pre-Verification
+--------------------------------------------------------------------------
+
+Below is the few-shot prompt template for step 1: claim extraction and pre-verification. The prompt explicitly declares two subtasks: (a) decomposing or extracting a generation into verifiable atomic claims and (b) pre-verifying the factual correctness of each claim. The instruction for subtask (a) at the beginning is adapted from Song et al. ([2024](https://arxiv.org/html/2510.12839v1#bib.bib27)).
+
+Appendix K FaStFact Fewshot Prompt for Claim Verification
+---------------------------------------------------------
+
+Appendix L Prompts for Failure Type Analysis
+--------------------------------------------
+
+The prompts for analyzing the distribution of claim extraction failures in Appendix [C.2](https://arxiv.org/html/2510.12839v1#A3.SS2 "C.2 Distribution Analysis of Failure Types in VeriScore ‣ Appendix C Claim Extraction Failures in Existing Long-Form Factuality Evaluation Systems ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs") are displayed below. This includes the prompt for detecting failures in existing extracted claims ([L.1](https://arxiv.org/html/2510.12839v1#A12.SS1 "L.1 Detection of Unverifiable and Redundant Claims ‣ Appendix L Prompts for Failure Type Analysis ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs")), and the prompt for detecting failures in possible missing claims ([L.2](https://arxiv.org/html/2510.12839v1#A12.SS2 "L.2 Detection of Missing Claims ‣ Appendix L Prompts for Failure Type Analysis ‣ FaStFact: Faster, Stronger Long-Form Factuality Evaluations in LLMs")).
+
+### L.1 Detection of Unverifiable and Redundant Claims
+
+### L.2 Detection of Missing Claims
+
+Appendix M Ethics Statement
+---------------------------
+
+We recognize the importance of ethical considerations in our work. All instances included in the constructed benchmark are sourced from publicly accessible existing datasets, and no proprietary or confidential data were used. The associated claims were annotated through a rigorous process, with additional quality control by domain experts. Annotators were fully informed about the research purpose and provided their consent voluntarily. No personally identifiable or sensitive information was collected. To mitigate potential misuse, particularly in downstream applications that might involve automated verification in policy or legal contexts, we emphasize that the benchmark is intended solely for academic research. Outputs from models trained or evaluated on the benchmark should not be used in isolation for critical decision-making. To support reproducibility and responsible use, we release the dataset, code, annotation tool, and documentation under a permissive research license upon publication.

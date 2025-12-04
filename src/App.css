@@ -1,0 +1,49 @@
+.app {
+  min-height: 100vh;
+  padding-top: 70px;
+}
+
+.footer {
+  background: linear-gradient(135deg, var(--color-ocean-dark), var(--color-ocean-primary));
+  color: white;
+  padding: 3rem 0;
+  margin-top: 4rem;
+}
+
+.footer-content {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+  text-align: center;
+}
+
+.footer-content p {
+  margin-bottom: 1rem;
+}
+
+.footer-content p:last-child {
+  margin-bottom: 0;
+}
+
+.footer-content a {
+  color: var(--color-ocean-bright);
+  text-decoration: none;
+  font-weight: 500;
+  transition: color 0.2s;
+}
+
+.footer-content a:hover {
+  color: white;
+  text-decoration: underline;
+}
+
+/* Smooth scroll behavior */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Selection color */
+::selection {
+  background-color: var(--color-ocean-light);
+  color: white;
+}
